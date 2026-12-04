@@ -1,21 +1,4 @@
 
-import groovy.transform.NonCPS
-import java.util.regex.Pattern
-
-@NonCPS
-int parseJavaMajor(String output) {
-    def pattern = Pattern.compile(
-        '(?i)(?:version\\s+"|openjdk\\s+)(\\d+)'
-    )
-    def matcher = pattern.matcher(output)
-
-    if (matcher.find()) {
-        return Integer.parseInt(matcher.group(1))
-    }
-
-    return -1
-}
-
 pipeline {
     agent {
         label 'windows-java21-agent'
@@ -41,7 +24,6 @@ pipeline {
         stage('Toolchain') {
             steps {
                 echo 'Checking installed tools...'
-
                 bat 'java -version'
                 bat 'mvn -version'
                 bat 'git --version'
@@ -58,18 +40,23 @@ pipeline {
                         script: 'java -version 2>&1'
                     ).trim()
 
-                    int javaMajor = parseJavaMajor(javaOutput)
+                    def matcher = javaOutput =~ /version "(\d+)/
 
-                    if (javaMajor == -1) {
+                    if (!matcher.find()) {
+                        matcher = javaOutput =~ /openjdk (\d+)/
+                    }
+
+                    if (!matcher.find(0)) {
                         error('Could not determine Java version')
                     }
+
+                    int javaMajor = matcher.group(1).toInteger()
 
                     echo "Detected Java major version: ${javaMajor}"
 
                     if (javaMajor != env.REQUIRED_JAVA_MAJOR.toInteger()) {
                         error(
-                            "Java ${env.REQUIRED_JAVA_MAJOR} is required, " +
-                            "but Java ${javaMajor} was detected"
+                            "Java 21 is required, but Java ${javaMajor} was detected"
                         )
                     }
 
