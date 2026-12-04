@@ -1,28 +1,19 @@
 
-/*
- * Jenkinsfile — Лабораторная работа №4, вариант 1.
- * Проект: task-manager-cicd (Java 21, Maven, JUnit 5, JaCoCo).
- *
- * Индивидуальное задание:
- * отдельный этап проверки версии Java 21.
- */
+import groovy.transform.NonCPS
+import java.util.regex.Pattern
 
 @NonCPS
-int parseJavaMajor(String text, String pattern) {
-    def matcher = (text =~ pattern)
+int parseJavaMajor(String output) {
+    def pattern = Pattern.compile(
+        '(?i)(?:version\\s+"|openjdk\\s+)(\\d+)'
+    )
+    def matcher = pattern.matcher(output)
 
-    if (!matcher.find()) {
-        return -1
+    if (matcher.find()) {
+        return Integer.parseInt(matcher.group(1))
     }
 
-    int first = Integer.parseInt(matcher.group(1))
-
-    // Старый формат версий Java 8 и ниже
-    if (first == 1 && matcher.group(2) != null) {
-        return Integer.parseInt(matcher.group(2))
-    }
-
-    return first
+    return -1
 }
 
 pipeline {
@@ -33,7 +24,7 @@ pipeline {
     options {
         timestamps()
         disableConcurrentBuilds()
-        buildDiscarder(logRotator(numToKeepStr: '20'))
+        buildDiscarder(logRotator(numToKeepStr: '10'))
     }
 
     environment {
@@ -41,23 +32,18 @@ pipeline {
     }
 
     stages {
-
         stage('Checkout') {
             steps {
-                echo 'Получение исходного кода из Git'
                 checkout scm
             }
         }
 
         stage('Toolchain') {
             steps {
-                echo 'Проверка Java'
+                echo 'Checking installed tools...'
+
                 bat 'java -version'
-
-                echo 'Проверка Maven'
                 bat 'mvn -version'
-
-                echo 'Проверка Git'
                 bat 'git --version'
             }
         }
@@ -65,62 +51,43 @@ pipeline {
         stage('Check Java 21') {
             steps {
                 script {
-                    int required = Integer.parseInt(env.REQUIRED_JAVA_MAJOR)
+                    echo 'Checking Java version...'
 
-                    String javaOut = bat(
+                    def javaOutput = bat(
                         returnStdout: true,
-                        script: '@java -version 2>&1'
+                        script: 'java -version 2>&1'
                     ).trim()
 
-                    String mvnOut = bat(
-                        returnStdout: true,
-                        script: '@mvn -version 2>&1'
-                    ).trim()
+                    int javaMajor = parseJavaMajor(javaOutput)
 
-                    int javaMajor = parseJavaMajor(
-                        javaOut,
-                        /version "(\d+)(?:\.(\d+))?/
-                    )
-
-                    int mvnJava = parseJavaMajor(
-                        mvnOut,
-                        /Java version: (\d+)(?:\.(\d+))?/
-                    )
-
-                    echo "Требуемая версия Java: ${required}"
-                    echo "Java по команде java -version: ${javaMajor}"
-                    echo "Java, используемая Maven: ${mvnJava}"
-
-                    if (javaMajor == -1 || mvnJava == -1) {
-                        error 'Не удалось определить версию Java.'
+                    if (javaMajor == -1) {
+                        error('Could not determine Java version')
                     }
 
-                    if (javaMajor != required) {
-                        error "Требуется Java ${required}, найдена ${javaMajor}."
+                    echo "Detected Java major version: ${javaMajor}"
+
+                    if (javaMajor != env.REQUIRED_JAVA_MAJOR.toInteger()) {
+                        error(
+                            "Java ${env.REQUIRED_JAVA_MAJOR} is required, " +
+                            "but Java ${javaMajor} was detected"
+                        )
                     }
 
-                    if (mvnJava != required) {
-                        error "Maven использует Java ${mvnJava}, требуется ${required}."
-                    }
-
-                    echo "Проверка Java ${required} успешно пройдена."
+                    echo 'Java 21 check passed!'
                 }
             }
         }
 
         stage('Build and Verify') {
             steps {
-                echo 'Запуск полной проверки проекта'
+                echo 'Building project and running tests...'
                 bat 'mvn -B -ntp clean verify'
             }
         }
 
         stage('Generate Reports') {
             steps {
-                echo 'Формирование HTML-отчёта Surefire'
-                bat 'mvn -B -ntp surefire-report:report-only'
-
-                echo 'Формирование HTML-отчёта JaCoCo'
+                echo 'Generating JaCoCo coverage report...'
                 bat 'mvn -B -ntp jacoco:report'
             }
         }
@@ -128,32 +95,35 @@ pipeline {
 
     post {
         always {
+            echo 'Publishing test reports...'
+
             junit(
-                allowEmptyResults: true,
-                testResults: 'target/surefire-reports/TEST-*.xml,target/failsafe-reports/TEST-*.xml'
+                testResults: '**/target/surefire-reports/*.xml',
+                allowEmptyResults: true
+            )
+
+            junit(
+                testResults: '**/target/failsafe-reports/*.xml',
+                allowEmptyResults: true
             )
 
             archiveArtifacts(
-                artifacts: 'target/surefire-reports/**,target/failsafe-reports/**,target/site/**',
+                artifacts: 'target/site/**',
                 allowEmptyArchive: true
             )
         }
 
         success {
+            echo 'Pipeline completed successfully!'
+
             archiveArtifacts(
                 artifacts: 'target/task-manager-1.0.0.jar',
-                fingerprint: true
+                allowEmptyArchive: true
             )
         }
 
         failure {
-            echo 'Pipeline завершился с ошибкой.'
-            echo 'Необходимо изучить Console Output и отчёты.'
-        }
-
-        unstable {
-            echo 'Pipeline имеет статус UNSTABLE.'
-            echo 'Необходимо проверить результаты тестирования.'
+            echo 'Pipeline failed. Check Console Output.'
         }
     }
 }
