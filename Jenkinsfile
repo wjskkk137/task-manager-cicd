@@ -10,9 +10,9 @@ pipeline {
         buildDiscarder(logRotator(numToKeepStr: '10'))
     }
 
-    environment {
-        REQUIRED_JAVA_MAJOR = '21'
-    }
+   environment {
+       REQUIRED_JAVA_MAJOR = '17'
+   }
 
     stages {
         stage('Checkout') {
