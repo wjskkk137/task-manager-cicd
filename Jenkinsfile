@@ -11,7 +11,7 @@ pipeline {
     }
 
    environment {
-       REQUIRED_JAVA_MAJOR = '17'
+       REQUIRED_JAVA_MAJOR = '21'
    }
 
     stages {
